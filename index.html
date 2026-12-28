@@ -171,12 +171,13 @@ const camera = new THREE.PerspectiveCamera(62, innerWidth/innerHeight, 0.1, 1600
 const sunDir = new THREE.Vector3(-0.3, 0.3, -1).normalize();
 const sun = new THREE.DirectionalLight(0xffd9a8, 2.4);
 // gölge ışığı daha yüksekten gelir: alçak güneşte uçağın gölgesi kameranın arkasına düşüyordu
-const lightDir = new THREE.Vector3(-0.3, 0.88, -0.35).normalize();
+// ışık arkadan-yukarıdan: uçağın, taşların ve ağaçların gölgesi kameranın gördüğü yere, uçağın önüne düşer
+const lightDir = new THREE.Vector3(-0.28, 0.8, 0.52).normalize();
 sun.castShadow = true; sun.shadow.mapSize.set(2048,2048);
 sun.shadow.camera.left=-45; sun.shadow.camera.right=45; sun.shadow.camera.top=45; sun.shadow.camera.bottom=-45;
 sun.shadow.camera.near=1; sun.shadow.camera.far=200; sun.shadow.bias=-0.0006; sun.shadow.normalBias=0.03;
 scene.add(sun, sun.target);
-const hemi = new THREE.HemisphereLight(0xffe3c4, 0x4a5a3a, 0.35); scene.add(hemi);
+const hemi = new THREE.HemisphereLight(0xffe3c4, 0x4a5a3a, 0.18); scene.add(hemi);
 
 // ---------- Gökyüzü kubbesi + IMAGE BASED LIGHTING (PMREM, üretilmiş gökyüzünden) ----------
 function skyMaterial(sunBoost){
@@ -219,6 +220,7 @@ const STRIP_MAP = createStrip(1);
 const heightmaps = [0,1,2].map(k=>chunkOf(STRIP_MAP, k));
 const WATER_Y = (()=>{ const all = Float32Array.from(STRIP_MAP.h).sort(); return all[(all.length*0.085)|0]; })();
 const terrainMat = patch(new THREE.MeshStandardMaterial({vertexColors:true, roughness:0.92}), {tri:{a:rockTex, b:grassTex, scale:0.09}, slope:true});
+terrainMat.userData.envK = 0.4;                      // ortam ışığı gölgeleri silmesin
 function makeTerrain(hmObj){
   const hm = hmObj.h, dep = hmObj.dep;
   const geo = new THREE.PlaneGeometry(TERRAIN_WIDTH, TERRAIN_LENGTH, TERRAIN_SIZE-1, TERRAIN_SIZE);
@@ -272,12 +274,12 @@ const WaterShader = {
     varying vec4 vUv; varying vec3 vWorld; varying float vDepth;
     void main(){
       vec2 p = vec2(vWorld.x, vWorld.z - uScroll);
-      vec2 w = vec2(sin(p.y*0.35+uTime*1.3)+sin(p.x*0.5+p.y*0.2-uTime), cos(p.x*0.42-uTime*1.1)+sin(p.y*0.6+p.x*0.3+uTime*0.7))*0.010;
-      w += vec2(sin(p.y*1.7+p.x*0.9+uTime*2.3), cos(p.x*1.9-p.y*1.3+uTime*2.0))*0.004;
+      vec2 w = vec2(sin(p.y*0.35+uTime*1.3)+sin(p.x*0.5+p.y*0.2-uTime), cos(p.x*0.42-uTime*1.1)+sin(p.y*0.6+p.x*0.3+uTime*0.7))*0.005;
+      w += vec2(sin(p.y*1.7+p.x*0.9+uTime*2.3), cos(p.x*1.9-p.y*1.3+uTime*2.0))*0.0025;
       vec4 uv = vUv; uv.xy += w*uv.w;
       vec3 refl = texture2DProj(tDiffuse, uv).rgb;
       vec3 V = normalize(cameraPosition - vWorld);
-      float fres = 0.3 + 0.7*pow(1.0 - max(V.y,0.0), 3.0);
+      float fres = 0.72 + 0.28*pow(1.0 - max(V.y,0.0), 2.0);
       vec3 col = mix(waterTint, refl, fres);
       gl_FragColor = vec4(mix(col, fogColor, smoothstep(fogNear, fogFar, vDepth)), 1.0);
     }`
@@ -286,6 +288,8 @@ const waterGeo = new THREE.PlaneGeometry(TERRAIN_WIDTH, 340);
 const reflector = new Reflector(waterGeo, {textureWidth:Math.round(innerWidth*0.5), textureHeight:Math.round(innerHeight*0.5), clipBias:0.003, shader:WaterShader});
 reflector.rotation.x = -Math.PI/2;
 scene.add(reflector);
+const waterShadow = new THREE.Mesh(waterGeo, new THREE.ShadowMaterial({color:0x000000, opacity:0.5}));
+waterShadow.rotation.x = -Math.PI/2; waterShadow.receiveShadow = true; scene.add(waterShadow);
 
 // ---------- Uçak (Lathe gövde, Extrude kanatlar, pervane, turbo nozulu) ----------
 const player = new THREE.Group();
@@ -636,7 +640,7 @@ function heightAt(x, z){
 const dummy = new THREE.Object3D(), tmpV = new THREE.Vector3();
 function step(){
   t += 1/60;
-  if (auto){ targetX = Math.sin(t*0.6)*14; lift = 0.5 + Math.sin(t*0.9)*0.3; }
+  if (auto){ targetX = Math.sin(t*0.6)*14; lift = 0.16 + Math.sin(t*0.9)*0.1; }
   if (keys['arrowleft']||keys['a']) targetX -= 0.9;
   if (keys['arrowright']||keys['d']) targetX += 0.9;
   if (keys['arrowup']||keys['w']) lift = Math.min(1, lift + 0.014);
@@ -796,11 +800,11 @@ function updateDayNight(){
   reflector.material.uniforms.waterTint.value.lerpColors(DAY.water, NIGHT.water, n);
   _c.lerpColors(DAY.lit, NIGHT.lit, n); cloudMat.uniforms.litCol.value.set(_c.r,_c.g,_c.b);
   _c.lerpColors(DAY.shade, NIGHT.shade, n); cloudMat.uniforms.shadeCol.value.set(_c.r,_c.g,_c.b);
-  sun.color.lerpColors(DAY.light, NIGHT.light, n); sun.intensity = 2.4 - n*1.75;
-  hemi.intensity = 0.35 - n*0.22;
+  sun.color.lerpColors(DAY.light, NIGHT.light, n); sun.intensity = 3.0 - n*2.2;
+  hemi.intensity = 0.18 - n*0.1;
   stars.material.opacity = Math.max(0, n*1.2 - 0.2);
   scene.environment = n > 0.5 ? envNight : envDay;
-  const ei = n > 0.5 ? 0.35 + (1-n)*1.3 : 1 - n*1.3; stdMats.forEach(m=>m.envMapIntensity = ei);
+  const ei = n > 0.5 ? 0.35 + (1-n)*1.3 : 1 - n*1.3; stdMats.forEach(m=>m.envMapIntensity = ei*(m.userData.envK ?? 1));
   lMatRef.color.setScalar(1 + n*1.8);
 }
 
@@ -841,7 +845,7 @@ function setQuality(hq, manual){
   sun.shadow.mapSize.set(hq?2048:1024, hq?2048:1024); if (sun.shadow.map){ sun.shadow.map.dispose(); sun.shadow.map = null; }
   const pr = Math.min(devicePixelRatio, hq ? prCap : (isTouch ? 1.25 : 1));
   renderer.setPixelRatio(pr); composer.setPixelRatio(pr); composer.setSize(innerWidth, innerHeight);
-  const rs = hq ? 0.6 : 0.35;
+  const rs = hq ? 0.75 : 0.5;
   reflector.getRenderTarget().setSize(Math.round(innerWidth*pr*rs), Math.round(innerHeight*pr*rs));
   if (manual) qNote = '';
 }
@@ -856,8 +860,8 @@ function updatePost(){
   camera.getWorldDirection(fwd);
   godPass.uniforms.sunVis.value = THREE.MathUtils.smoothstep(fwd.dot(sunDir), 0.2, 0.6)*(1-nightF*0.8);
   godPass.uniforms.aspect.value = camera.aspect;
-  reflector.position.set(0, WATER_Y, camera.position.z - 150);
-  sun.target.position.copy(player.position); sun.position.copy(player.position).addScaledVector(lightDir, 90);
+  reflector.position.set(0, WATER_Y, camera.position.z - 150); waterShadow.position.set(0, WATER_Y+0.05, reflector.position.z);
+  sun.target.position.copy(player.position); sun.target.position.z -= 18; sun.position.copy(sun.target.position).addScaledVector(lightDir, 100);
   updateDayNight();
   stars.position.copy(camera.position);
   reflector.material.uniforms.uTime.value = t; reflector.material.uniforms.uScroll.value = scrollZ;
